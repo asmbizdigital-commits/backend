@@ -73,15 +73,41 @@ const MODULE_RESET_REGISTRY = {
 
   exploitation: {
     label: 'Exploitation (FERI / B/L)',
-    description: 'Assignations B/L, contrôleurs et connaissements.',
+    description:
+      'Tous les dossiers (connaissements) et leurs données liées : assignations, contrôleurs, ' +
+      'pièces FERI / ZIP / contrôle, conteneurs, documents douaniers, factures, contentieux, ' +
+      'réunions Teams liées et historique d’activité.',
+    // Volume important (centaines de milliers de lignes) : délai de verrou allongé.
+    lockWaitTimeoutSec: 600,
     async run(ctx) {
-      const { transaction } = ctx;
-      const AssignationBL = require('../models/AssignationBL');
-      const AssignationBLControleur = require('../models/AssignationBLControleur');
-      const Connaissement = require('../models/Connaissement');
-      await deleteAll(AssignationBL, transaction);
-      await deleteAll(AssignationBLControleur, transaction);
-      await deleteAll(Connaissement, transaction);
+      const { sequelize, transaction } = ctx;
+      // Enfants d'abord (évite les cascades ligne à ligne et couvre les tables sans FK),
+      // puis la table parente `connaissements`. Tout dans la même transaction.
+      const tables = [
+        'tbl_dossier_activity_log',
+        'tbl_teams_meeting_dossiers',
+        'tbl_contentieux_dossiers',
+        'tbl_docs_controle_bl',
+        'tbl_docs_feri',
+        'tbl_docs_zip',
+        'conteneurs',
+        'documents_douaniers',
+        'factures_commerciales',
+        'tbl_assignation_bl_controleur',
+        'tbl_assignations_bl',
+        'connaissements'
+      ];
+      const deleted = {};
+      for (const table of tables) {
+        try {
+          const [res] = await sequelize.query(`DELETE FROM \`${table}\``, { transaction });
+          deleted[table] = res?.affectedRows ?? 0;
+        } catch (err) {
+          if (err.original?.code === 'ER_NO_SUCH_TABLE') continue;
+          throw err;
+        }
+      }
+      return deleted;
     }
   },
 

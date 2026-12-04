@@ -632,22 +632,52 @@ class ResetService {
     }
 
     const t = await sequelize.transaction();
+    const startedAt = Date.now();
+    let lockTimeoutChanged = false;
     try {
-      await def.run({ sequelize, transaction: t, options });
+      if (def.lockWaitTimeoutSec) {
+        await sequelize.query(
+          `SET SESSION innodb_lock_wait_timeout = ${Number(def.lockWaitTimeoutSec)}`,
+          { transaction: t }
+        );
+        lockTimeoutChanged = true;
+      }
+      const details = await def.run({ sequelize, transaction: t, options });
+      if (lockTimeoutChanged) {
+        await sequelize.query('SET SESSION innodb_lock_wait_timeout = DEFAULT', { transaction: t });
+        lockTimeoutChanged = false;
+      }
       await t.commit();
+      console.log(
+        `✅ resetModule(${moduleKey}) en ${Date.now() - startedAt} ms`,
+        details || ''
+      );
       return {
         success: true,
         module: moduleKey,
         label: def.label,
+        details: details || null,
         message: `Module « ${def.label} » réinitialisé avec succès`
       };
     } catch (error) {
-      await t.rollback();
-      console.error(`❌ resetModule(${moduleKey}):`, error);
+      if (lockTimeoutChanged) {
+        // Restaurer sur la même connexion avant qu'elle ne retourne au pool.
+        await sequelize
+          .query('SET SESSION innodb_lock_wait_timeout = DEFAULT', { transaction: t })
+          .catch(() => {});
+      }
+      try {
+        await t.rollback();
+      } catch (rbErr) {
+        console.error(`❌ resetModule(${moduleKey}) rollback:`, rbErr.message);
+      }
+      const sqlMessage = error.original?.sqlMessage || error.parent?.sqlMessage;
+      const code = error.original?.code || error.parent?.code;
+      console.error(`❌ resetModule(${moduleKey}) [${code || 'n/a'}]:`, sqlMessage || error.message);
       return {
         success: false,
         module: moduleKey,
-        error: error.message
+        error: sqlMessage ? `${sqlMessage}${code ? ` (${code})` : ''}` : error.message
       };
     }
   }

@@ -91,7 +91,8 @@ router.post('/module/:moduleKey', [
         success: true,
         message: result.message,
         module: moduleKey,
-        label: result.label
+        label: result.label,
+        details: result.details
       });
     }
     return res.status(500).json({

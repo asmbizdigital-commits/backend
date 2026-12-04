@@ -257,9 +257,24 @@ const MODULE_RESET_REGISTRY = {
 
   gestion_plaintes: {
     label: 'Gestion plaintes',
+    description:
+      'Toutes les plaintes, leurs tickets et les liens plainte ↔ ticket ↔ tâche ' +
+      '(les tâches du Task Manager sont conservées).',
     async run(ctx) {
-      const Plainte = require('../models/Plainte');
-      await deleteAll(Plainte, ctx.transaction);
+      const { sequelize, transaction } = ctx;
+      // FK en RESTRICT vers tbl_plaintes / tbl_tickets_pro : enfants d'abord.
+      const tables = ['tbl_plaintes_tickets_tasks', 'tbl_tickets_pro', 'tbl_plaintes'];
+      const deleted = {};
+      for (const table of tables) {
+        try {
+          const [res] = await sequelize.query(`DELETE FROM \`${table}\``, { transaction });
+          deleted[table] = res?.affectedRows ?? 0;
+        } catch (err) {
+          if (err.original?.code === 'ER_NO_SUCH_TABLE') continue;
+          throw err;
+        }
+      }
+      return deleted;
     }
   },
 

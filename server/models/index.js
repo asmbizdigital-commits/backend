@@ -96,9 +96,13 @@ const AssignationBL = require('./AssignationBL');
 const DelegationAssignation = require('./DelegationAssignation');
 const Notice = require('./Notice');
 const NoticeLecture = require('./NoticeLecture');
+const Prescripteur = require('./Prescripteur');
 const AssignationBLControleur = require('./AssignationBLControleur');
 const ContentieuxDossier = require('./ContentieuxDossier');
 // Alerte model removed
+
+// Associations pour les prescripteurs
+Prescripteur.belongsTo(User, { foreignKey: 'traite_par_id', as: 'traitePar' });
 
 // Associations pour les problématiques
 User.hasMany(Problematique, { foreignKey: 'rapporteur_id', as: 'ProblematiquesRapporteur' });
@@ -977,6 +981,7 @@ module.exports = {
   DelegationAssignation,
   Notice,
   NoticeLecture,
+  Prescripteur,
   Chambre,
   AffectationChambre,
   Problematique,

@@ -180,6 +180,7 @@ const connaissementsRoutes = require('./routes/connaissements');
 const assignationsBLRoutes = require('./routes/assignations-bl');
 const delegationsAssignationRoutes = require('./routes/delegations-assignation');
 const noticesRoutes = require('./routes/notices');
+const prescripteursRoutes = require('./routes/prescripteurs');
 const assignationsBLControleurRoutes = require('./routes/assignations-bl-controleur');
 const connexionsResponsablesRoutes = require('./routes/connexions-responsables');
 const contentieuxDossiersRoutes = require('./routes/contentieux-dossiers');
@@ -524,6 +525,7 @@ app.use('/api/bl-documents', connaissementsRoutes);
 app.use('/api/assignations-bl', assignationsBLRoutes);
 app.use('/api/delegations-assignation', delegationsAssignationRoutes);
 app.use('/api/notices', noticesRoutes);
+app.use('/api/prescripteurs', prescripteursRoutes);
 app.use('/api/assignations-bl-controleur', assignationsBLControleurRoutes);
 app.use('/api/connexions-responsables', connexionsResponsablesRoutes);
 app.use('/api/contentieux-dossiers', contentieuxDossiersRoutes);
@@ -995,6 +997,49 @@ async function startServer() {
       console.log('✅ Tables tbl_notices / tbl_notice_lectures prêtes.');
     } catch (err) {
       console.warn('⚠️ tbl_notices:', err.message);
+    }
+
+    // Prescripteurs (formulaire public, API tierce, saisie interne)
+    try {
+      await sequelize.query(`
+        CREATE TABLE IF NOT EXISTS tbl_prescripteurs (
+          id INT(11) NOT NULL AUTO_INCREMENT,
+          reference VARCHAR(20) NOT NULL,
+          est_representant TINYINT(1) NOT NULL DEFAULT 0,
+          nom VARCHAR(150) NOT NULL,
+          prenom VARCHAR(150) NOT NULL,
+          email VARCHAR(190) NOT NULL,
+          numero_nif VARCHAR(50) NOT NULL,
+          numero_abonnement VARCHAR(100) DEFAULT NULL,
+          telephone VARCHAR(50) DEFAULT NULL,
+          siege_activites VARCHAR(500) NOT NULL,
+          adresse_personnelle VARCHAR(500) NOT NULL,
+          mot_de_passe_hash VARCHAR(255) DEFAULT NULL,
+          cle_recuperation_hash VARCHAR(255) DEFAULT NULL,
+          piece_identite_public_id VARCHAR(255) NOT NULL,
+          piece_identite_nom VARCHAR(255) NOT NULL,
+          piece_identite_taille INT(11) NOT NULL,
+          piece_validite_debut DATE NOT NULL,
+          piece_validite_fin DATE NOT NULL,
+          statut ENUM('en_attente','approuve','rejete') NOT NULL DEFAULT 'en_attente',
+          motif_rejet TEXT DEFAULT NULL,
+          source ENUM('public','api','interne') NOT NULL,
+          source_client VARCHAR(100) DEFAULT NULL,
+          cree_par_id INT(11) DEFAULT NULL,
+          traite_par_id INT(11) DEFAULT NULL,
+          traite_le DATETIME DEFAULT NULL,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          UNIQUE KEY uq_prescripteur_reference (reference),
+          UNIQUE KEY uq_prescripteur_email (email),
+          UNIQUE KEY uq_prescripteur_nif (numero_nif),
+          KEY idx_prescripteur_statut (statut, created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `, { raw: true });
+      console.log('✅ Table tbl_prescripteurs prête.');
+    } catch (err) {
+      console.warn('⚠️ tbl_prescripteurs:', err.message);
     }
 
     // Démarrer le service de monitoring des stocks

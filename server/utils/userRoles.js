@@ -76,6 +76,12 @@ function canAccessReportingAdministrateur(role) {
   return isRoleDirecteurOperations(role);
 }
 
+/** Gestion des prescripteurs — Administrateur, Patron, Directeur des Opérations. */
+function canAccessPrescripteurs(role) {
+  if (!role) return false;
+  return isRoleAdministrateur(role) || normalizeRole(role) === 'patron' || isRoleDirecteurOperations(role);
+}
+
 /** Peut assigner un dossier à un saisisseur (traitement B/L). */
 function canAssignSaisisseurDossier(role) {
   if (!role) return false;
@@ -121,6 +127,7 @@ module.exports = {
   isChefExecutifOperationsRole,
   isRoleAdministrateur,
   canAccessReportingAdministrateur,
+  canAccessPrescripteurs,
   canAssignSaisisseurDossier,
   assigneeMatchesRoleCible
 };

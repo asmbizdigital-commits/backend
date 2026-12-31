@@ -149,6 +149,8 @@ function getTrackingIntegrationPublicConfig(req) {
 }
 
 module.exports = {
+  parseJsonKeys,
+  timingSafeEqual,
   loadTrackingApiKeyEntries,
   isTrackingApiEnabled,
   validateTrackingApiKey,

@@ -5,7 +5,7 @@
  *  POST /externe  : logiciels tiers, jeton obligatoire (PRESCRIPTEURS_API_KEYS)
  *  autres routes  : Administrateur, Patron, Directeur des Opérations
  *
- * Les créations sont en multipart/form-data, avec le PDF dans le champ « piece_identite ».
+ * Les créations acceptent application/json, ou multipart/form-data pour joindre le PDF (« piece_identite »).
  */
 const crypto = require('crypto');
 const express = require('express');
@@ -19,7 +19,6 @@ const User = require('../models/User');
 const pieceIdentite = require('../services/pieceIdentiteService');
 const { authenticateToken } = require('../middleware/auth');
 const { authenticatePrescripteurApi } = require('../utils/prescripteursApiKeys');
-const { validatePasswordStrength } = require('../utils/passwordPolicy');
 const { canAccessPrescripteurs } = require('../utils/userRoles');
 
 const router = express.Router();
@@ -55,7 +54,7 @@ const externeLimiter = limiter(120, (req) => `prescripteurs-api:${req.apiClient.
 
 const uploader = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_PDF_BYTES, files: 1, fields: 30, fieldSize: 10 * 1024 }
+  limits: { fileSize: MAX_PDF_BYTES, files: 1, fields: 40, fieldSize: 10 * 1024 }
 }).single('piece_identite');
 
 /** Reçoit le PDF en mémoire et vérifie sa signature réelle (le type MIME déclaré n'est pas fiable). */
@@ -90,7 +89,7 @@ function checkValidation(req, res, next) {
   return res.status(400).json({
     success: false,
     message: errors[0].msg,
-    errors: errors.map((e) => ({ champ: e.path, message: e.msg }))
+    errors: errors.map((e) => ({ champ: e.path || null, message: e.msg }))
   });
 }
 
@@ -98,15 +97,9 @@ function checkValidation(req, res, next) {
 /* Validation                                                           */
 /* ------------------------------------------------------------------ */
 
-const text = (field, label, max) =>
-  body(field)
-    .isString().withMessage(`${label} : champ requis.`)
-    .bail()
-    .trim()
-    .notEmpty().withMessage(`${label} : champ requis.`)
-    .isLength({ max }).withMessage(`${label} : ${max} caractères maximum.`);
+/* Tous les champs sont facultatifs : seul le format des valeurs fournies est contrôlé. */
 
-const optionalText = (field, label, max) =>
+const text = (field, label, max) =>
   body(field)
     .optional({ values: 'falsy' })
     .isString().withMessage(`${label} : valeur invalide.`)
@@ -114,90 +107,121 @@ const optionalText = (field, label, max) =>
     .trim()
     .isLength({ max }).withMessage(`${label} : ${max} caractères maximum.`);
 
+const email = (field, label) =>
+  text(field, label, 190)
+    .bail()
+    .toLowerCase()
+    .if((v) => v !== '')
+    .isEmail().withMessage(`${label} : adresse invalide.`);
+
 const dateOnly = (field, label) =>
   body(field)
-    .isISO8601({ strict: true }).withMessage(`${label} : date requise (AAAA-MM-JJ).`)
+    .optional({ values: 'falsy' })
+    .isISO8601({ strict: true }).withMessage(`${label} : format AAAA-MM-JJ attendu.`)
     .bail()
-    .matches(/^\d{4}-\d{2}-\d{2}$/).withMessage(`${label} : date requise (AAAA-MM-JJ).`);
+    .matches(/^\d{4}-\d{2}-\d{2}$/).withMessage(`${label} : format AAAA-MM-JJ attendu.`);
+
+const CHAMPS_ENTREPRISE = [
+  'entreprise_nom',
+  'entreprise_fonction',
+  'entreprise_rccm',
+  'entreprise_id_nat',
+  'entreprise_nif',
+  'entreprise_secteur',
+  'entreprise_telephone',
+  'entreprise_email',
+  'entreprise_adresse'
+];
+const CHAMPS = [
+  'nom',
+  'prenom',
+  'email',
+  'numero_nif',
+  'numero_abonnement',
+  'telephone',
+  'siege_activites',
+  'adresse_personnelle',
+  'piece_validite_debut',
+  'piece_validite_fin',
+  ...CHAMPS_ENTREPRISE
+];
+
+const isRepresentant = (b) => ['true', '1'].includes(String(b.est_representant));
 
 const baseRules = [
-  body('est_representant').optional({ values: 'falsy' }).isBoolean().withMessage('Représentant : valeur invalide.'),
-  text('nom', 'Nom de famille', 150),
-  text('prenom', 'Prénom', 150),
-  body('email')
-    .isString().withMessage('Adresse e-mail invalide.')
-    .bail()
-    .trim()
-    .toLowerCase()
-    .isEmail().withMessage('Adresse e-mail invalide.')
-    .isLength({ max: 190 }).withMessage('Adresse e-mail trop longue.'),
-  text('numero_nif', 'Numéro NIF', 50),
-  optionalText('numero_abonnement', 'Numéro d’abonnement', 100),
-  optionalText('telephone', 'Téléphone', 50),
-  text('siege_activites', 'Siège (activités)', 500),
-  text('adresse_personnelle', 'Adresse personnelle', 500),
-  dateOnly('piece_validite_debut', 'Date de début de validité'),
-  dateOnly('piece_validite_fin', 'Date de fin de validité').custom((fin, { req }) => {
-    if (fin <= String(req.body.piece_validite_debut)) {
-      throw new Error('La date de fin de validité doit être postérieure à la date de début.');
+  body('est_representant')
+    .optional({ values: 'falsy' })
+    .isBoolean().withMessage('Représentant : valeur invalide.'),
+  body('est_representant').custom((_v, { req }) => {
+    if (!isRepresentant(req.body) && CHAMPS_ENTREPRISE.some((c) => req.body[c])) {
+      throw new Error('Les champs entreprise_* exigent est_representant à true.');
     }
     return true;
-  })
-];
-
-/** Règles propres à la création : pièce fournie et non expirée. */
-const creationRules = [
-  body('piece_identite').custom((_v, { req }) => {
-    if (!req.file) throw new Error('Pièce d’identité : fichier PDF requis.');
-    return true;
   }),
-  body('piece_validite_fin').custom((fin) => {
-    if (String(fin) < new Date().toISOString().slice(0, 10)) throw new Error('La pièce d’identité est expirée.');
-    return true;
-  })
-];
-
-/** Secrets : obligatoires sur le formulaire public, facultatifs ailleurs. */
-const secretRules = (required) => {
-  const start = (field) => (required ? body(field) : body(field).optional({ values: 'falsy' }));
-  return [
-    start('mot_de_passe').custom((v) => {
-      if (typeof v !== 'string') throw new Error('Mot de passe : champ requis.');
-      const check = validatePasswordStrength(v);
-      if (!check.ok) throw new Error(check.message);
+  text('nom', 'Nom de famille', 150),
+  text('prenom', 'Prénom', 150),
+  email('email', 'Adresse e-mail'),
+  text('numero_nif', 'Numéro NIF', 50),
+  text('numero_abonnement', 'Numéro d’abonnement', 100),
+  text('telephone', 'Téléphone', 50),
+  text('siege_activites', 'Siège (activités)', 500),
+  text('adresse_personnelle', 'Adresse personnelle', 500),
+  text('entreprise_nom', 'Nom de l’entreprise', 255),
+  text('entreprise_fonction', 'Fonction dans l’entreprise', 150),
+  text('entreprise_rccm', 'Numéro RCCM', 100),
+  text('entreprise_id_nat', 'Identification nationale', 100),
+  text('entreprise_nif', 'NIF de l’entreprise', 50),
+  text('entreprise_secteur', 'Secteur d’activité', 150),
+  text('entreprise_telephone', 'Téléphone de l’entreprise', 50),
+  email('entreprise_email', 'E-mail de l’entreprise'),
+  text('entreprise_adresse', 'Adresse de l’entreprise', 500),
+  dateOnly('piece_validite_debut', 'Date de début de validité'),
+  dateOnly('piece_validite_fin', 'Date de fin de validité')
+    .bail()
+    .custom((fin, { req }) => {
+      const debut = req.body.piece_validite_debut;
+      if (debut && fin <= String(debut)) {
+        throw new Error('La date de fin de validité doit être postérieure à la date de début.');
+      }
       return true;
     }),
-    start('cle_recuperation')
-      .isString().withMessage('Clé de récupération : champ requis.')
-      .bail()
-      .isLength({ min: 6, max: 128 }).withMessage('La clé de récupération doit contenir entre 6 et 128 caractères.')
-  ];
-};
+  body('cle_recuperation')
+    .optional({ values: 'falsy' })
+    .isString().withMessage('Clé de récupération : valeur invalide.')
+    .bail()
+    .isLength({ min: 6, max: 128 }).withMessage('La clé de récupération doit contenir entre 6 et 128 caractères.')
+];
+
+/** Règles propres à la création : pièce non expirée, dossier non vide. */
+const creationRules = [
+  body('piece_validite_fin').custom((fin) => {
+    if (fin && String(fin) < new Date().toISOString().slice(0, 10)) throw new Error('La pièce d’identité est expirée.');
+    return true;
+  }),
+  body().custom((b, { req }) => {
+    if (!req.file && !CHAMPS.some((c) => b?.[c])) throw new Error('Le dossier est vide : renseignez au moins un champ.');
+    return true;
+  })
+];
 
 /* ------------------------------------------------------------------ */
 /* Écriture                                                             */
 /* ------------------------------------------------------------------ */
 
+/** Un champ absent ou vide vaut null ; l'entreprise est effacée si le prescripteur n'est pas représentant. */
 function readFields({ body: b }) {
-  return {
-    est_representant: ['true', '1'].includes(String(b.est_representant)),
-    nom: b.nom.toUpperCase(),
-    prenom: b.prenom,
-    email: b.email,
-    numero_nif: b.numero_nif,
-    numero_abonnement: b.numero_abonnement || null,
-    telephone: b.telephone || null,
-    siege_activites: b.siege_activites,
-    adresse_personnelle: b.adresse_personnelle,
-    piece_validite_debut: b.piece_validite_debut,
-    piece_validite_fin: b.piece_validite_fin
-  };
+  const fields = Object.fromEntries(CHAMPS.map((c) => [c, b[c] || null]));
+  fields.nom = fields.nom && fields.nom.toUpperCase();
+  fields.est_representant = isRepresentant(b);
+  return fields;
 }
 
-async function findDoublon({ email, numero_nif }, exceptId = null) {
+async function findDoublon({ email: mail, numero_nif: nif }, exceptId = null) {
+  const criteres = [...(mail ? [{ email: mail }] : []), ...(nif ? [{ numero_nif: nif }] : [])];
+  if (!criteres.length) return null;
   return Prescripteur.findOne({
     attributes: ['id'],
-    where: { [Op.or]: [{ email }, { numero_nif }], ...(exceptId ? { id: { [Op.ne]: exceptId } } : {}) }
+    where: { [Op.or]: criteres, ...(exceptId ? { id: { [Op.ne]: exceptId } } : {}) }
   });
 }
 
@@ -239,14 +263,11 @@ const createFrom = (origin, respond) => async (req, res, next) => {
     const fields = readFields(req);
     if (await findDoublon(fields)) return res.status(409).json({ success: false, message: DOUBLON });
 
-    const { mot_de_passe: motDePasse, cle_recuperation: cle } = req.body;
+    const { cle_recuperation: cle } = req.body;
     const reference = `PR-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
-    const hashes = {
-      mot_de_passe_hash: motDePasse ? await bcrypt.hash(motDePasse, 12) : null,
-      cle_recuperation_hash: cle ? await bcrypt.hash(cle, 12) : null
-    };
+    const cleHash = cle ? await bcrypt.hash(cle, 12) : null;
     const created = await withUploadedPdf(req.file, reference, (piece) =>
-      Prescripteur.create({ ...fields, ...hashes, ...piece, reference, ...origin(req) })
+      Prescripteur.create({ ...fields, cle_recuperation_hash: cleHash, ...piece, reference, ...origin(req) })
     );
     return res.status(201).json({ success: true, ...respond(created) });
   } catch (err) {
@@ -268,7 +289,7 @@ router.post(
   '/public',
   publicLimiter,
   receivePdf,
-  [...baseRules, ...creationRules, ...secretRules(true)],
+  [...baseRules, ...creationRules],
   checkValidation,
   createFrom(() => ({ source: 'public' }), receipt)
 );
@@ -279,7 +300,7 @@ router.post(
   authenticatePrescripteurApi,
   externeLimiter,
   receivePdf,
-  [...baseRules, ...creationRules, ...secretRules(false)],
+  [...baseRules, ...creationRules],
   checkValidation,
   createFrom((req) => ({ source: 'api', source_client: req.apiClient.label.slice(0, 100) }), receipt)
 );
@@ -313,7 +334,7 @@ router.get('/', handle(async (req, res) => {
   const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 100) : '';
   if (search) {
     const like = { [Op.like]: `%${search}%` };
-    where[Op.or] = ['nom', 'prenom', 'email', 'numero_nif', 'reference', 'telephone'].map((f) => ({ [f]: like }));
+    where[Op.or] = ['nom', 'prenom', 'email', 'numero_nif', 'reference', 'telephone', 'entreprise_nom'].map((f) => ({ [f]: like }));
   }
 
   const [{ rows, count }, parStatut] = await Promise.all([
@@ -341,6 +362,9 @@ router.get('/:id', (req, res) => res.json({ success: true, prescripteur: req.pre
 
 router.get('/:id/piece-identite', handle(async (req, res) => {
   const p = req.prescripteur;
+  if (!p.piece_identite_public_id) {
+    return res.status(404).json({ success: false, message: 'Aucune pièce d’identité jointe à ce dossier.' });
+  }
   let pdf;
   try {
     pdf = await pieceIdentite.download(p.piece_identite_public_id);
@@ -359,20 +383,19 @@ router.get('/:id/piece-identite', handle(async (req, res) => {
 router.post(
   '/',
   receivePdf,
-  [...baseRules, ...creationRules, ...secretRules(false)],
+  [...baseRules, ...creationRules],
   checkValidation,
   createFrom((req) => ({ source: 'interne', cree_par_id: req.user.id }), (p) => ({ prescripteur: p }))
 );
 
-// PUT /api/prescripteurs/:id — la pièce et les secrets ne changent que s'ils sont fournis
-router.put('/:id', receivePdf, [...baseRules, ...secretRules(false)], checkValidation, async (req, res, next) => {
+// PUT /api/prescripteurs/:id — la pièce et la clé de récupération ne changent que si elles sont fournies
+router.put('/:id', receivePdf, baseRules, checkValidation, async (req, res, next) => {
   try {
     const p = req.prescripteur;
     const fields = readFields(req);
     if (await findDoublon(fields, p.id)) return res.status(409).json({ success: false, message: DOUBLON });
 
-    const { mot_de_passe: motDePasse, cle_recuperation: cle } = req.body;
-    if (motDePasse) fields.mot_de_passe_hash = await bcrypt.hash(motDePasse, 12);
+    const { cle_recuperation: cle } = req.body;
     if (cle) fields.cle_recuperation_hash = await bcrypt.hash(cle, 12);
 
     const oldPublicId = p.piece_identite_public_id;

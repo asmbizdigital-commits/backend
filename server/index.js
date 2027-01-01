@@ -1006,21 +1006,29 @@ async function startServer() {
           id INT(11) NOT NULL AUTO_INCREMENT,
           reference VARCHAR(20) NOT NULL,
           est_representant TINYINT(1) NOT NULL DEFAULT 0,
-          nom VARCHAR(150) NOT NULL,
-          prenom VARCHAR(150) NOT NULL,
-          email VARCHAR(190) NOT NULL,
-          numero_nif VARCHAR(50) NOT NULL,
+          nom VARCHAR(150) DEFAULT NULL,
+          prenom VARCHAR(150) DEFAULT NULL,
+          email VARCHAR(190) DEFAULT NULL,
+          numero_nif VARCHAR(50) DEFAULT NULL,
           numero_abonnement VARCHAR(100) DEFAULT NULL,
           telephone VARCHAR(50) DEFAULT NULL,
-          siege_activites VARCHAR(500) NOT NULL,
-          adresse_personnelle VARCHAR(500) NOT NULL,
-          mot_de_passe_hash VARCHAR(255) DEFAULT NULL,
+          siege_activites VARCHAR(500) DEFAULT NULL,
+          adresse_personnelle VARCHAR(500) DEFAULT NULL,
+          entreprise_nom VARCHAR(255) DEFAULT NULL,
+          entreprise_fonction VARCHAR(150) DEFAULT NULL,
+          entreprise_rccm VARCHAR(100) DEFAULT NULL,
+          entreprise_id_nat VARCHAR(100) DEFAULT NULL,
+          entreprise_nif VARCHAR(50) DEFAULT NULL,
+          entreprise_secteur VARCHAR(150) DEFAULT NULL,
+          entreprise_telephone VARCHAR(50) DEFAULT NULL,
+          entreprise_email VARCHAR(190) DEFAULT NULL,
+          entreprise_adresse VARCHAR(500) DEFAULT NULL,
           cle_recuperation_hash VARCHAR(255) DEFAULT NULL,
-          piece_identite_public_id VARCHAR(255) NOT NULL,
-          piece_identite_nom VARCHAR(255) NOT NULL,
-          piece_identite_taille INT(11) NOT NULL,
-          piece_validite_debut DATE NOT NULL,
-          piece_validite_fin DATE NOT NULL,
+          piece_identite_public_id VARCHAR(255) DEFAULT NULL,
+          piece_identite_nom VARCHAR(255) DEFAULT NULL,
+          piece_identite_taille INT(11) DEFAULT NULL,
+          piece_validite_debut DATE DEFAULT NULL,
+          piece_validite_fin DATE DEFAULT NULL,
           statut ENUM('en_attente','approuve','rejete') NOT NULL DEFAULT 'en_attente',
           motif_rejet TEXT DEFAULT NULL,
           source ENUM('public','api','interne') NOT NULL,
@@ -1037,6 +1045,33 @@ async function startServer() {
           KEY idx_prescripteur_statut (statut, created_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `, { raw: true });
+      // Tables créées avant l'ajout de l'entreprise représentée : colonnes ajoutées, champs rendus facultatifs
+      const [colonnes] = await sequelize.query("SHOW COLUMNS FROM tbl_prescripteurs LIKE 'entreprise_nom'");
+      if (!colonnes.length) {
+        await sequelize.query(`
+          ALTER TABLE tbl_prescripteurs
+            MODIFY nom VARCHAR(150) DEFAULT NULL,
+            MODIFY prenom VARCHAR(150) DEFAULT NULL,
+            MODIFY email VARCHAR(190) DEFAULT NULL,
+            MODIFY numero_nif VARCHAR(50) DEFAULT NULL,
+            MODIFY siege_activites VARCHAR(500) DEFAULT NULL,
+            MODIFY adresse_personnelle VARCHAR(500) DEFAULT NULL,
+            MODIFY piece_identite_public_id VARCHAR(255) DEFAULT NULL,
+            MODIFY piece_identite_nom VARCHAR(255) DEFAULT NULL,
+            MODIFY piece_identite_taille INT(11) DEFAULT NULL,
+            MODIFY piece_validite_debut DATE DEFAULT NULL,
+            MODIFY piece_validite_fin DATE DEFAULT NULL,
+            ADD COLUMN entreprise_nom VARCHAR(255) DEFAULT NULL AFTER adresse_personnelle,
+            ADD COLUMN entreprise_fonction VARCHAR(150) DEFAULT NULL AFTER entreprise_nom,
+            ADD COLUMN entreprise_rccm VARCHAR(100) DEFAULT NULL AFTER entreprise_fonction,
+            ADD COLUMN entreprise_id_nat VARCHAR(100) DEFAULT NULL AFTER entreprise_rccm,
+            ADD COLUMN entreprise_nif VARCHAR(50) DEFAULT NULL AFTER entreprise_id_nat,
+            ADD COLUMN entreprise_secteur VARCHAR(150) DEFAULT NULL AFTER entreprise_nif,
+            ADD COLUMN entreprise_telephone VARCHAR(50) DEFAULT NULL AFTER entreprise_secteur,
+            ADD COLUMN entreprise_email VARCHAR(190) DEFAULT NULL AFTER entreprise_telephone,
+            ADD COLUMN entreprise_adresse VARCHAR(500) DEFAULT NULL AFTER entreprise_email
+        `, { raw: true });
+      }
       console.log('✅ Table tbl_prescripteurs prête.');
     } catch (err) {
       console.warn('⚠️ tbl_prescripteurs:', err.message);
